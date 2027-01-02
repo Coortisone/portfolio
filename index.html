@@ -597,9 +597,13 @@ function mountReel(index){
 const workView='B'
 let pickedProject=0
 const nbTransparentLogo='./image-5.png'
+const narrowVideo=matchMedia('(max-width:760px)')
+function videoURL(src){
+ return narrowVideo.matches ? src.replace(/video-(\d+)\.mp4$/, 'm-video-$1.mp4') : src
+}
 const coverSources=new WeakMap()
 function coverSource(file){
- if(!file.src.startsWith('data:')||(!file.poster&&!file.cgPoster))return file.src
+ if(!file.src.startsWith('data:')||(!file.poster&&!file.cgPoster))return videoURL(file.src)
  if(!coverSources.has(file)){
   const bytes=Uint8Array.from(atob(file.src.split(',')[1]),ch=>ch.charCodeAt(0))
   coverSources.set(file,URL.createObjectURL(new Blob([bytes],{type:'video/mp4'})))
@@ -794,8 +798,17 @@ function fit(){
 }
 reduced.addEventListener('change',queueChapters)
 let chapters=[],chapterFrame=0
+const activeFrames=new Set()
+const frameWatch=new IntersectionObserver(entries=>{
+ for(const e of entries){
+  if(e.isIntersecting)activeFrames.add(e.target)
+  else activeFrames.delete(e.target)
+ }
+ queueChapters()
+},{rootMargin:'120px 0px'})
 function syncChapters(){
  chapterFrame=0
+ const writes=[]
  const mobile=innerWidth<=760
  const barHeight=bar.getBoundingClientRect().bottom
  for(const {text,images,visuals} of chapters){
@@ -805,20 +818,27 @@ function syncChapters(){
   const exit=barHeight+(mobile?0:Math.min(96,text.offsetHeight*.35))
   const next=area.top>(phase==='reading'?innerHeight:enter)?'below':
    area.bottom<exit+(phase==='above'?16:0)?'above':'reading'
-  if(phase!==next)text.dataset.phase=next
+  if(phase!==next)writes.push(()=>text.dataset.phase=next)
   for(const visual of visuals){
+   if(!activeFrames.has(visual)||reduced.matches)continue
    const bounds=visual.getBoundingClientRect()
    if(reduced.matches||bounds.bottom<barHeight||bounds.top>innerHeight||!bounds.height)continue
    const travel=innerHeight-barHeight+bounds.height
    const progress=Math.max(-1,Math.min(1,2*(innerHeight-bounds.top)/travel-1))
    const shift=progress*Math.min(bounds.height*(mobile?.012:.023),innerHeight*.023)
-   visual.style.setProperty('--drift',shift.toFixed(2)+'px')
-   visual.style.setProperty('--crop',1+2*Math.min(mobile?.012:.023,innerHeight*.023/bounds.height))
+   const drift=shift.toFixed(2)+'px'
+   const crop=String(1+2*Math.min(mobile?.012:.023,innerHeight*.023/bounds.height))
+   writes.push(()=>{
+    if(visual.style.getPropertyValue('--drift')!==drift)visual.style.setProperty('--drift',drift)
+    if(visual.style.getPropertyValue('--crop')!==crop)visual.style.setProperty('--crop',crop)
+   })
   }
  }
+ syncHero()
+ writes.forEach(write=>write())
 }
 function queueChapters(){
- if(chapters.length&&!chapterFrame)chapterFrame=requestAnimationFrame(syncChapters)
+ if((chapters.length||$('.caseHero'))&&!chapterFrame)chapterFrame=requestAnimationFrame(syncChapters)
 }
 const chapterObserver=new ResizeObserver(queueChapters)
 function balanceMediaRow(row){
@@ -843,13 +863,13 @@ function balanceMediaRow(row){
   if(el?.tagName==='IMG')el.addEventListener('load',fitRow)
   if(el?.tagName==='VIDEO'){
    el.addEventListener('loadedmetadata',fitRow)
-   if(el.preload==='none')el.preload='metadata'
+   if(el.preload==='none'&&!el.hasAttribute('width'))el.preload='metadata'
   }
  }
  fitRow()
 }
 function bindChapters(){
- chapterObserver.disconnect()
+ chapterObserver.disconnect();frameWatch.disconnect();activeFrames.clear()
  chapters=Array.from(document.querySelectorAll('.nbBlock'),block=>{
   chapterObserver.observe(block)
   const images=block.querySelector('.nbVisuals')
@@ -860,7 +880,8 @@ function bindChapters(){
    media.replaceWith(frame)
    frame.append(media)
    return frame
-  })
+  }).filter(frame=>getComputedStyle(frame.firstElementChild).transform!=='none'||frame.firstElementChild.matches('svg'))
+  visuals.forEach(v=>frameWatch.observe(v))
   images.querySelectorAll('.cmsRow').forEach(balanceMediaRow)
   return {text:block.querySelector('.nbText'),images,visuals}
  })
@@ -868,27 +889,26 @@ function bindChapters(){
 }
 window.addEventListener('scroll',queueChapters,{passive:true})
 window.addEventListener('resize',queueChapters)
-let heroFrame=0
+
 function syncHero(){
- heroFrame=0
+
  const hero=$('.caseHero')
- if(!hero)return
+ if(!hero||hero.classList.contains('ftmHero'))return
  const media=hero.querySelector('.shot > :is(img,svg,.nbPreview,.coverVideo)')
  if(!media)return
- if(reduced.matches){media.style.removeProperty('transform');return}
+ if(reduced.matches){for(const v of [media,hero.querySelector('.nbStage .nbSurface')])if(v){v.style.removeProperty('transform');v._lastHero=null}return}
  const height=hero.offsetHeight
  const progress=Math.min(1,Math.max(0,scrollY/Math.max(1,height)))
  const shift=height*progress*(innerWidth<=760?.035:.065)
  const scale=1+.015*(1-progress)
- media.style.transform='translate3d(0,'+shift+'px,0) scale('+scale+')'
- const surface=hero.querySelector('.nbStage .nbSurface');if(surface)surface.style.transform=media.style.transform
+ const value='translate3d(0,'+shift+'px,0) scale('+scale+')'
+ const surface=hero.querySelector('.nbStage .nbSurface')
+ if(media._lastHero!==value||surface&&surface._lastHero!==value){
+  media.style.transform=value;media._lastHero=value
+  if(surface){surface.style.transform=value;surface._lastHero=value}
+ }
 }
-function scheduleHero(){
- if(!heroFrame&&$('.caseHero'))heroFrame=requestAnimationFrame(syncHero)
-}
-window.addEventListener('scroll',scheduleHero,{passive:true})
-window.addEventListener('resize',scheduleHero)
-reduced.addEventListener('change',scheduleHero)
+function scheduleHero(){queueChapters()}
 
 const cmsFiles=[{"order":["ub1951eb4be4d4115a13f4356b9d62296","u4159402d1ee54c6eb37ab3a5c288f619","ua46dbe5f96094ca598cdcd2f0b6299b8","u69f0377124aa46ef8dcda66d22654f5f","u9c0fdb8b797e4a7c9bac62551323f2b1","ubfd48b6df40c4245822c0cc66c8fd3a6","ucb5619577d4c4ee59310ed31b140d18c","u9d511c9141aa4419b3bd5df23fc977b2","u34bf78eb0d37461ba5f3e413a95ff538","ude00b1bc462f439bace74e0b9a1faca1","u5438c40698714541818bb5225457e612","ua29c0a375f2c425da44f4bd2c9c511d4","u648d43b3fea348a0acd625a35687ddfe","u0303b6076f6f43cb8d46f2f77e35af8d","uf3146c6d2d454191b1c43552ba6c1c50","u47b0129655e34c51a7506b354449668a"],"files":{"hero":{"name":"FTO_MAO_Locandina.mp4","src":"./video-20.mp4","poster":"./image-4.png"},"ub1951eb4be4d4115a13f4356b9d62296":{"name":"FTM-Trama.webp","src":"./image-12.webp","size":[1440,960]},"u4159402d1ee54c6eb37ab3a5c288f619":{"src":"./image-17.webp","name":"Avision_city_screen_24.png","size":[1551,2395]},"ua46dbe5f96094ca598cdcd2f0b6299b8":{"name":"FTM-Sito.png","src":"./image-5.webp","size":[2180,1453]},"u9c0fdb8b797e4a7c9bac62551323f2b1":{"name":"FTM_GAM_Animazione.mp4","src":"./video-16.mp4","syncGroup":"ftmMuseums","size":[1080,1440]},"ubfd48b6df40c4245822c0cc66c8fd3a6":{"name":"FTM_MAO_Animazione.mp4","src":"./video-6.mp4","syncGroup":"ftmMuseums","size":[1080,1440]},"ucb5619577d4c4ee59310ed31b140d18c":{"name":"FTM_Madama_Animazione.mp4","src":"./video-14.mp4","syncGroup":"ftmMuseums","size":[1080,1440]},"ude00b1bc462f439bace74e0b9a1faca1":{"name":"GAM \u2013 200 metri.jpg","src":"./image-1.webp","size":[2400,1619]},"u9d511c9141aa4419b3bd5df23fc977b2":{"name":"Locandine \u2013 GAM, MAO, Palazzo Madama.mp4","src":"./video-10.mp4","size":[2304,1080]},"ua29c0a375f2c425da44f4bd2c9c511d4":{"name":"Palazzo Madama \u2013 400 metri.png","src":"./image-1.png","size":[2180,1342]},"u5438c40698714541818bb5225457e612":{"name":"MAO \u2013 400 metri.png","src":"./image-2.png","size":[2180,1342]},"u648d43b3fea348a0acd625a35687ddfe":{"name":"GAM \u2013 T-shirt.jpg","src":"./image-22.webp","size":[2000,3000]},"u0303b6076f6f43cb8d46f2f77e35af8d":{"name":"MAO \u2013 Tote bag.png","src":"./image-16.webp","size":[2008,3008]},"uf3146c6d2d454191b1c43552ba6c1c50":{"name":"Palazzo Madama \u2013 Invito a Pompei.jpg","src":"./image-7.webp","size":[3000,2201]},"u47b0129655e34c51a7506b354449668a":{"name":"Fondazione Torino Musei \u2013 Passaporto.jpg","src":"./image-4.webp","size":[1872,1248]},"u34bf78eb0d37461ba5f3e413a95ff538":{"src":"./video-12.mp4","name":"FTM-CopyAd.mp4","size":[2008,1128]},"u69f0377124aa46ef8dcda66d22654f5f":{"src":"./video-21.mp4","name":"FTM-CardSocial.mp4","size":[2304,1296]}},"rows":[[["ub1951eb4be4d4115a13f4356b9d62296"],["u4159402d1ee54c6eb37ab3a5c288f619","ua46dbe5f96094ca598cdcd2f0b6299b8"],["u69f0377124aa46ef8dcda66d22654f5f"]],[["u9c0fdb8b797e4a7c9bac62551323f2b1","ubfd48b6df40c4245822c0cc66c8fd3a6","ucb5619577d4c4ee59310ed31b140d18c"]],[["u9d511c9141aa4419b3bd5df23fc977b2"],["u34bf78eb0d37461ba5f3e413a95ff538"],["ude00b1bc462f439bace74e0b9a1faca1"],["u5438c40698714541818bb5225457e612","ua29c0a375f2c425da44f4bd2c9c511d4"]],[["u648d43b3fea348a0acd625a35687ddfe","u0303b6076f6f43cb8d46f2f77e35af8d"],["uf3146c6d2d454191b1c43552ba6c1c50"],["u47b0129655e34c51a7506b354449668a"]]]},{"order":["u07825ccedd614a87998fae7eda301ad5","u0a6a11f71efd485f8db0f4d3a7053799","u60a91758c3ab4228a8cc244941f0ba82","ub84e2bc7882b475fa8ad90d45ebb5f30","u02d3cda6d60c4837b6c7e5f36d2bb1d7","u76a5a76f769245a6a843df548ba2c23c","u0b86e2b3a4af44889b54fd8fc32b6883","u1d872aacf97c476e80ab544b4957275c","uc2006a79f804497e9a91cb2d01950439","u6069acd37a504f789553c93ce9164640","u41ab755d04b24e5899275236a95acbef","ua704f285f9224e2b9270df9d6be3871c","ubce181c62c10472da6facc89382d653e","u618f9049bef74cd7907fc8ae32955c28","uba96d5fadce94eb38c2d1a24e06f5c4e"],"files":{"hero":{"name":"CG-Logo-Monochrome.mp4","src":"./video-9.mp4","cgPoster":"./image-14.webp"},"u0a6a11f71efd485f8db0f4d3a7053799":{"name":"CG \u2013 Wind turbine.mp4","size":[1280,720],"src":"./video-3.mp4"},"u60a91758c3ab4228a8cc244941f0ba82":{"name":"CG \u2013 Grid animation.gif","size":[800,800],"src":"./image-1.gif"},"ub84e2bc7882b475fa8ad90d45ebb5f30":{"name":"CG \u2013 Business cards.png","size":[1080,1080],"src":"./image-3.png"},"u02d3cda6d60c4837b6c7e5f36d2bb1d7":{"name":"CG \u2013 Typography.mp4","size":[1280,720],"src":"./video-19.mp4"},"u76a5a76f769245a6a843df548ba2c23c":{"name":"CG \u2013 Energy sources.mp4","size":[1280,720],"src":"./video-5.mp4"},"u0b86e2b3a4af44889b54fd8fc32b6883":{"name":"CG \u2013 Colour palette.mp4","size":[1280,720],"src":"./video-13.mp4"},"u1d872aacf97c476e80ab544b4957275c":{"name":"CG \u2013 Brand visuals.mp4","size":[1280,720],"src":"./video-1.mp4"},"uc2006a79f804497e9a91cb2d01950439":{"name":"CG \u2013 Safety helmet.mp4","size":[1280,720],"src":"./video-18.mp4"},"u6069acd37a504f789553c93ce9164640":{"name":"CG \u2013 Workwear.png","size":[1920,1080],"src":"./image-9.webp"},"u41ab755d04b24e5899275236a95acbef":{"name":"CG \u2013 Sustainability Report 2025.jpg","size":[1920,1080],"src":"./image-1.jpeg"},"ua704f285f9224e2b9270df9d6be3871c":{"name":"CG \u2013 Presentation system.mp4","size":[1280,720],"src":"./video-7.mp4"},"ubce181c62c10472da6facc89382d653e":{"name":"CG \u2013 Website.mp4","size":[1280,720],"src":"./video-2.mp4"},"u618f9049bef74cd7907fc8ae32955c28":{"name":"CG \u2013 Interactive world map.mp4","size":[1280,720],"src":"./video-8.mp4"},"uba96d5fadce94eb38c2d1a24e06f5c4e":{"name":"CG \u2013 Mobile experience.mp4","size":[1280,720],"src":"./video-15.mp4"},"u07825ccedd614a87998fae7eda301ad5":{"name":"CG \u2013 Brand Movie.mp4","size":[1920,1080],"src":"./video-11.mp4"}},"rows":[[["u07825ccedd614a87998fae7eda301ad5"],["u0a6a11f71efd485f8db0f4d3a7053799"]],[["u60a91758c3ab4228a8cc244941f0ba82","ub84e2bc7882b475fa8ad90d45ebb5f30"],["u02d3cda6d60c4837b6c7e5f36d2bb1d7"]],[["u76a5a76f769245a6a843df548ba2c23c"],["u0b86e2b3a4af44889b54fd8fc32b6883"],["u1d872aacf97c476e80ab544b4957275c"]],[["uc2006a79f804497e9a91cb2d01950439","u6069acd37a504f789553c93ce9164640"],["u41ab755d04b24e5899275236a95acbef"],["ua704f285f9224e2b9270df9d6be3871c"]],[["ubce181c62c10472da6facc89382d653e"],["u618f9049bef74cd7907fc8ae32955c28"],["uba96d5fadce94eb38c2d1a24e06f5c4e"]]]},{"order":["film","kv","phone","stack","lettering","aura","1","type","macros","6","7","8","9","10"],"files":{"8":{"src":"./image-20.webp","name":"magnific_ricrea-esattamente-la-scena-fotografica-del-riferimento_8aNr1zHIrU.png"},"9":{"src":"./image-6.webp","name":"Group 120.png"}},"rows":[[["film"],["kv"],["phone"]],[["stack","lettering"],["aura","1","type"]],[["macros"]],[["6"],["7"]],[["8"],["9","10"]]]},{"order":["1","2"],"files":{},"rows":[[["1"]],[["2"]]]}]
 
@@ -960,7 +980,7 @@ function mountMaoCamera(hero){
  return ()=>{stop();resize.disconnect();video.removeEventListener('playing',run);video.removeEventListener('pause',stop);video.removeEventListener('loadedmetadata',measure);controls.remove()}
 }
 
-function syncMuseums(row){
+function syncMuseums(row,attach){
  const clips=Array.from(row.children)
  let visible=false,running=false
  const events=new AbortController(),options={signal:events.signal}
@@ -987,14 +1007,18 @@ function syncMuseums(row){
  }
  clips.forEach(v=>{
   v.addEventListener('canplay',update,options)
-  v.preload='auto'
+  v.playbackRate=1
  })
  clips[2].addEventListener('timeupdate',align,options)
  document.addEventListener('visibilitychange',update,options)
  reduced.addEventListener('change',update,options)
- const watch=new IntersectionObserver(entries=>{visible=entries[entries.length-1].isIntersecting;update()})
+ const watch=new IntersectionObserver(entries=>{
+  visible=entries[entries.length-1].isIntersecting
+  if(visible)clips.forEach(attach)
+  update()
+ })
  watch.observe(row)
- return ()=>{events.abort();watch.disconnect();running=false;clips.forEach(v=>v.pause())}
+ return ()=>{events.abort();watch.disconnect();running=false;clips.forEach(v=>{v.pause();v.playbackRate=1})}
 }
 function cmsMount(i){
  const pending=new WeakMap()
@@ -1009,7 +1033,7 @@ function cmsMount(i){
   if(f.syncGroup==='ftmMuseums'){el.dataset.museum='true'}
   if(movie){el.loop=true;el.playsInline=true;el.muted=true;el.preload='metadata'}
   else{el.alt=f.name.replace(/[.][^.]+$/,'');el.loading='lazy'}
-  if(movie&&f.size&&f!==c.files.hero&&!el.dataset.museum){
+  if(movie&&f.size&&f!==c.files.hero){
    el.preload='none'
    pending.set(el,f)
   }else el.src=coverSource(f)
@@ -1047,22 +1071,58 @@ function cmsMount(i){
   }
  })
  const old=i===2?nbWatcher:null
- const videos=document.querySelectorAll('video.cmsItem')
- const attach=v=>{if(pending.has(v)&&!v.hasAttribute('src')){v.preload='metadata';v.src=coverSource(pending.get(v))}}
- const nearby=new IntersectionObserver(entries=>entries.forEach(({target:v,isIntersecting})=>{
-  if(isIntersecting)attach(v)
-  else if(v.hasAttribute('src')){v.pause();v.removeAttribute('src');v.load()}
- }),{rootMargin:'1000px 0px'})
- videos.forEach(v=>{if(pending.has(v))nearby.observe(v)})
- const observer=new IntersectionObserver(entries=>entries.forEach(e=>{
-  if(e.isIntersecting&&!reduced.matches){attach(e.target);e.target.play().catch(()=>{})}
-  else e.target.pause()
- }))
+ const videos=[...document.querySelectorAll('video.cmsItem,.mini video.coverVideo')]
  const clearCamera=i===0?mountMaoCamera(hero):()=>{}
  const trio=i===0&&Array.from(document.querySelectorAll('.cmsRow')).find(row=>row.children.length===3&&Array.from(row.children).every(v=>v.dataset.museum))
- const stopTrio=trio?syncMuseums(trio):()=>{}
- videos.forEach(v=>{if(v.parentElement!==trio)observer.observe(v)})
- nbWatcher={disconnect(){stopTrio();nearby.disconnect();clearCamera();observer.disconnect();videos.forEach(v=>v.pause());old?.disconnect();nbWatcher=null}}
+ const release=v=>{if(v.hasAttribute('src')){v.pause();v.removeAttribute('src');v.load()}}
+ let stop=()=>{}
+ function configure(){
+  stop()
+  const grouped=trio&&!narrowVideo.matches
+  const visible=new Set()
+  const attach=v=>{
+   if(pending.has(v)&&!v.hasAttribute('src')){
+    v.preload=grouped&&v.dataset.museum?'auto':'metadata'
+    v.src=coverSource(pending.get(v))
+   }
+  }
+  const nearby=new IntersectionObserver(entries=>{
+   for(const {target:v,isIntersecting} of entries){
+    if(isIntersecting)attach(v)
+    else if(!visible.has(v))release(v)
+   }
+  },{rootMargin:narrowVideo.matches?'420px 0px':'850px 0px'})
+  const refresh=()=>videos.forEach(v=>{
+   if(grouped&&v.dataset.museum)return
+   if(visible.has(v)&&!document.hidden&&!reduced.matches){
+    attach(v)
+    if(v.paused)v.play().catch(()=>{})
+   }else if(!v.paused)v.pause()
+  })
+  const observer=new IntersectionObserver(entries=>{
+   for(const e of entries){
+    if(e.isIntersecting&&e.intersectionRatio>0)visible.add(e.target)
+    else visible.delete(e.target)
+   }
+   refresh()
+  },{threshold:[0,0.01],rootMargin:'-'+Math.round(bar.getBoundingClientRect().height)+'px 0px 0px'})
+  videos.forEach(v=>{
+   if(pending.has(v))nearby.observe(v)
+   if(!grouped||!v.dataset.museum)observer.observe(v)
+  })
+  const stopTrio=grouped?syncMuseums(trio,attach):()=>{}
+  document.addEventListener('visibilitychange',refresh)
+  reduced.addEventListener('change',refresh)
+  stop=()=>{
+   observer.disconnect();nearby.disconnect();stopTrio()
+   document.removeEventListener('visibilitychange',refresh)
+   reduced.removeEventListener('change',refresh)
+   videos.forEach(v=>{v.pause();if(pending.has(v))release(v)})
+  }
+ }
+ configure()
+ narrowVideo.addEventListener('change',configure)
+ nbWatcher={disconnect(){narrowVideo.removeEventListener('change',configure);stop();clearCamera();old?.disconnect();nbWatcher=null}}
 }
 let nbWatcher
 function mountNBHero(){
@@ -1088,7 +1148,7 @@ function mountNBHero(){
  },{rootMargin:'-'+Math.round(bar.getBoundingClientRect().height)+'px 0px 0px 0px'})
  document.querySelectorAll('.nbFilm').forEach((film,i)=>{
   film.muted=true
-  film.src=i?nbAssets.lettering:nbMedia.movie
+  film.src=videoURL(i?nbAssets.lettering:nbMedia.movie)
  })
  loops.forEach(el=>observer.observe(el))
  const refresh=()=>loops.forEach(update)
@@ -1111,7 +1171,7 @@ function draw(){
   if(adjacent&&!reduced.matches)$('.caseHero').animate([{opacity:.55},{opacity:1}],{duration:280,easing:'ease-out'})
   return
  }
- chapterObserver.disconnect();chapters=[]
+ chapterObserver.disconnect();frameWatch.disconnect();activeFrames.clear();chapters=[]
  const id='#'+detail.dataset.case
  if(workView==='E'&&originCase?.id!==id)reelOffset=Number(id.slice(2))
  const shot=detail.querySelector('.caseHero .shot')
